@@ -1,0 +1,209 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "pomostack",
+  "title": "Pomostack",
+  "description": "A linear task list where every pomodoro cycle times the current task.",
+  "icon": "icon.png",
+  "author": "netarvd",
+  "categories": [
+    "Productivity"
+  ],
+  "license": "MIT",
+  "commands": [
+    {
+      "name": "menu-bar",
+      "title": "Pomostack",
+      "subtitle": "Pomodoro",
+      "description": "Show the current task and cycle in the menu bar.",
+      "mode": "menu-bar",
+      "interval": "1m"
+    },
+    {
+      "name": "start-focus",
+      "title": "Toggle Focus",
+      "subtitle": "Pomostack",
+      "description": "Start a focus cycle on the current task, pause or resume a running one, or cut a break short.",
+      "mode": "no-view"
+    },
+    {
+      "name": "control",
+      "title": "Control Timer",
+      "subtitle": "Pomostack",
+      "description": "Start, pause, or skip an interval, and confirm when one ends.",
+      "mode": "view"
+    },
+    {
+      "name": "tasks",
+      "title": "Show Tasks",
+      "subtitle": "Pomostack",
+      "description": "Browse and edit the task list.",
+      "mode": "view"
+    },
+    {
+      "name": "add-task",
+      "title": "Add Task",
+      "subtitle": "Pomostack",
+      "description": "Add a task directly after the current one. A #tag in the text becomes a tag.",
+      "mode": "no-view",
+      "arguments": [
+        {
+          "name": "title",
+          "placeholder": "Task #tag",
+          "type": "text",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "add-backlog",
+      "title": "Add to Backlog",
+      "subtitle": "Pomostack",
+      "description": "Add a task to the end of the list. A #tag in the text becomes a tag.",
+      "mode": "no-view",
+      "arguments": [
+        {
+          "name": "title",
+          "placeholder": "Task #tag",
+          "type": "text",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "complete-task",
+      "title": "Complete Current Task",
+      "subtitle": "Pomostack",
+      "description": "Finish the current task and move to the next one.",
+      "mode": "no-view"
+    },
+    {
+      "name": "switch-task",
+      "title": "Switch Current Task",
+      "subtitle": "Pomostack",
+      "description": "Pick which task the timer is charging.",
+      "mode": "view"
+    },
+    {
+      "name": "history",
+      "title": "Task History",
+      "subtitle": "Pomostack",
+      "description": "Review completed tasks and the time they took.",
+      "mode": "view"
+    }
+  ],
+  "preferences": [
+    {
+      "name": "taskFile",
+      "title": "Task File",
+      "description": "Markdown file holding the task list. Created if it does not exist.",
+      "type": "textfield",
+      "default": "~/pomostack.md",
+      "required": false
+    },
+    {
+      "name": "focusMinutes",
+      "title": "Focus Length",
+      "description": "Minutes in a focus cycle.",
+      "type": "textfield",
+      "default": "25",
+      "required": false
+    },
+    {
+      "name": "shortBreakMinutes",
+      "title": "Short Break Length",
+      "description": "Minutes in a short break.",
+      "type": "textfield",
+      "default": "5",
+      "required": false
+    },
+    {
+      "name": "longBreakMinutes",
+      "title": "Long Break Length",
+      "description": "Minutes in a long break.",
+      "type": "textfield",
+      "default": "20",
+      "required": false
+    },
+    {
+      "name": "longBreakEvery",
+      "title": "Suggest a Long Break Every",
+      "description": "Focus cycles before the end-of-cycle window suggests a long break. It is only ever a suggestion: a cycle always offers a short break by default.",
+      "type": "textfield",
+      "default": "4",
+      "required": false
+    },
+    {
+      "name": "idleMinutes",
+      "title": "Auto-pause After Idle",
+      "description": "Minutes without keyboard or mouse input before the timer pauses itself. Set to 0 to never auto-pause on idle.",
+      "type": "textfield",
+      "default": "3",
+      "required": false
+    },
+    {
+      "name": "pauseOnLock",
+      "label": "Pause when the screen locks",
+      "description": "Pause the timer as soon as the screen is locked, ignoring the idle threshold.",
+      "type": "checkbox",
+      "default": true,
+      "required": false
+    },
+    {
+      "name": "autoResume",
+      "label": "Resume when you come back",
+      "description": "Resume an idle-paused timer on your next keypress. A manual pause always stays paused.",
+      "type": "checkbox",
+      "default": true,
+      "required": false
+    },
+    {
+      "name": "promptOnEnd",
+      "label": "Ask before the next interval",
+      "description": "Open a Raycast window when an interval ends. Return starts the next one, escape stops there.",
+      "type": "checkbox",
+      "default": true,
+      "required": false
+    },
+    {
+      "name": "autoStartNext",
+      "label": "Start the next interval automatically",
+      "description": "Roll straight from a focus cycle into its break and back.",
+      "type": "checkbox",
+      "default": false,
+      "required": false
+    },
+    {
+      "name": "playSound",
+      "label": "Play a sound when an interval ends",
+      "type": "checkbox",
+      "default": true,
+      "required": false,
+      "description": "Play a short chime when a focus cycle or break finishes."
+    },
+    {
+      "name": "confetti",
+      "label": "Show confetti when you finish something",
+      "description": "Fire Raycast's confetti when you complete a task, and when you confirm the end of a focus cycle. It cannot play under an open window, because launching Raycast's confetti command dismisses whatever window is open.",
+      "type": "checkbox",
+      "default": true,
+      "required": false
+    }
+  ],
+  "scripts": {
+    "build": "ray build -e dist",
+    "dev": "ray develop",
+    "lint": "ray lint",
+    "fix-lint": "ray lint --fix",
+    "test": "node test/run.mjs"
+  },
+  "dependencies": {
+    "@raycast/api": "^2.10.1",
+    "@raycast/utils": "^2.3.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}
