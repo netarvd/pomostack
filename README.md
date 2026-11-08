@@ -18,6 +18,7 @@ locks, sleep, and a cycle ending while you were in another app.
 | Complete Current Task | background | Files the task away and moves the cycle to the next one. |
 | Switch Current Task | view | Picks what the timer charges. |
 | Task History | view | Completed tasks by day, with time and cycle counts. |
+| Work Stats | view | A chart of the working days you focused, plus the split by tag and by task. |
 
 ## One hotkey
 
@@ -147,6 +148,61 @@ Two spellings that differ only in case are one tag, kept as it was first
 written. `#42` is not a tag, because a tag starts with a letter, and `C#` is not
 one either, because a tag starts a word.
 
+## Work stats
+
+**Work Stats** charts the focused time behind the task list. The top of the
+panel is a column per working day, drawn to an axis that ends on a round hour,
+with your average over the days you actually worked printed beside it:
+
+```text
+  Last 14 days          1h 33m / day
+
+  4h ┤     ▁
+     ┤     █
+     ┤     █  ▁  ▁
+  2h ┤     █  █  █                 ▂
+     ┤  ▂  █  █  █  ▅  ▇  ▁  ▆  ▅  █
+     ┤  █  █  █  █  █  █  █  █  █  █
+     ┼──────────────────────────────
+       S  M  T  W  T  S  M  T  W  T
+```
+
+Under it, one row per day with a bar, the time, and the cycles it took; then the
+same time split by tag and by task. `⌘1` to `⌘5` switch between seven days,
+fourteen, thirty, ninety, and all time. `⌘⇧C` copies the whole page as text.
+
+### The working week
+
+The week runs Sunday to Thursday. Friday and Saturday never appear: a chart that
+kept them would spend two columns in seven saying nothing, and an average over
+seven days would read low for no reason.
+
+Time that does land on a weekend is set aside rather than thrown away. It stays
+out of the total, the chart, the rows, and the tag and task splits, and the page
+names it underneath instead:
+
+```text
+_Friday and Saturday are left out: 1h 43m across 4 of them is not counted above._
+```
+
+A cycle that ran from Thursday night into Friday morning is split at midnight,
+so Thursday keeps the part it earned and the rest goes to that line. To count
+the whole week, change `WEEKEND` in `src/lib/stats.ts`.
+
+### Fitting the panel
+
+Ranges longer than 26 working days bucket several days into each column rather
+than shrinking the columns, and the header says how many — a chart that runs off
+the edge of the panel tells you less than a coarser one that fits. Past 31 days
+the rows underneath list only the days you worked, since a quarter of blank rows
+is just scrolling.
+
+Every number comes from the segment ledger, so it counts the seconds a cycle was
+actually running: a pause never reaches the ledger. A task carrying two tags
+counts in full under both, because the question a tag answers is how long
+`#memchal` took, not which half of a task belongs to it. The shares can
+therefore add up past 100%.
+
 ## How time is measured
 
 Two ledgers, kept apart on purpose.
@@ -260,7 +316,7 @@ used under the MIT license.
 ```sh
 pnpm install
 pnpm dev     # import into Raycast and watch for changes
-pnpm test    # 208 checks over the timing rules and the file parser
+pnpm test    # 272 checks over the timing rules and the file parser
 pnpm run build
 ```
 

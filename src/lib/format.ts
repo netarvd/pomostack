@@ -56,3 +56,27 @@ export function dayLabel(key: string, at: number = nowSeconds()): string {
     year: sameYear ? undefined : "numeric",
   });
 }
+
+/** Local midnight at or before `epochSeconds`. */
+export function startOfDay(epochSeconds: number): number {
+  const date = new Date(epochSeconds * 1000);
+  date.setHours(0, 0, 0, 0);
+  return Math.floor(date.getTime() / 1000);
+}
+
+/**
+ * The same clock time `days` calendar days away.
+ *
+ * Stepping by calendar days rather than by 86,400 seconds keeps a daylight
+ * saving change from sliding every later day an hour out of place.
+ */
+export function addDays(epochSeconds: number, days: number): number {
+  const date = new Date(epochSeconds * 1000);
+  date.setDate(date.getDate() + days);
+  return Math.floor(date.getTime() / 1000);
+}
+
+/** One letter for the weekday, for a chart axis: M, T, W. */
+export function weekdayInitial(epochSeconds: number): string {
+  return new Date(epochSeconds * 1000).toLocaleDateString([], { weekday: "narrow" }).slice(0, 1);
+}

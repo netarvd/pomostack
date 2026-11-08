@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { resetRuntime, setPreferences } from "./stubs/raycast-api";
+import { LocalStorage, resetRuntime, setPreferences } from "./stubs/raycast-api";
 import { setActivity, setWakeTime } from "./stubs/activity";
 import { clearNotifications, confetti, sent } from "./stubs/notify";
 import { clearPrompts, prompts } from "./stubs/prompt";
@@ -12,7 +12,10 @@ import * as Tasks from "../src/lib/tasks";
 import * as Segments from "../src/lib/segments";
 import { readHistory } from "../src/lib/history";
 import { tagColor } from "../src/lib/palette";
-import { dayKey, dayLabel } from "../src/lib/format";
+import { addDays, dayKey, dayLabel, startOfDay } from "../src/lib/format";
+import { bar, columnChart } from "../src/lib/chart";
+import { report } from "../src/lib/report";
+import { collect, isWorkingDay, UNTAGGED } from "../src/lib/stats";
 import {
   completeCurrent,
   completeTask,
@@ -23,7 +26,7 @@ import {
   switchTo,
   togglePause,
 } from "../src/lib/engine";
-import { Timer } from "../src/lib/types";
+import { Segment, Timer } from "../src/lib/types";
 
 // ---------------------------------------------------------------- harness
 
@@ -1044,6 +1047,273 @@ function handEditedFile(): void {
   ok("new lines get ids", tasks.every((task) => task.id.length > 0));
 }
 
+// ------------------------------------------------------------------ stats
+
+/**
+ * Put a ledger on disk directly.
+ *
+ * The aggregator has to cope with segments the engine would take days of real
+ * time to produce, so these are written rather than driven through a timer.
+ */
+async function seedLedger(segments: Segment[]): Promise<void> {
+  await LocalStorage.setItem("segments", JSON.stringify(segments));
+}
+
+/**
+ * Noon on a day the stats will count, whose day before and whose counterpart a
+ * week earlier they count too.
+ *
+ * The working week runs Sunday to Thursday, so a test that steps back a day or
+ * a week needs an anchor where neither step lands on a weekend. Anchoring once
+ * keeps the arithmetic below honest without hard-coding a date.
+ */
+function onAWorkingDay(): number {
+  let day = startOfDay(1_700_000_000);
+  while (!isWorkingDay(day) || !isWorkingDay(addDays(day, -1)) || !isWorkingDay(addDays(day, -6))) {
+    day = addDays(day, 1);
+  }
+  return day + 12 * 3600;
+}
+
+/** `count` working days before `from`, skipping the weekends between. */
+function workingDaysBack(from: number, count: number): number {
+  let day = from;
+  for (let step = 0; step < count; step += 1) {
+    day = addDays(day, -1);
+    while (!isWorkingDay(day)) day = addDays(day, -1);
+  }
+  return day;
+}
+
+/** The most recent Friday at or before `from`. */
+function lastFriday(from: number): number {
+  let day = startOfDay(from);
+  while (new Date(day * 1000).getDay() !== 5) day = addDays(day, -1);
+  return day;
+}
+
+function dayAt(stats: { days: { key: string; seconds: number; cycles: number }[] }, start: number) {
+  return stats.days.find((day) => day.key === dayKey(start));
+}
+
+async function workSplitsAtMidnight(): Promise<void> {
+  scenario(["Write the thing"]);
+  clockNow = onAWorkingDay();
+  const [id] = ids();
+  const today = startOfDay(clockNow);
+  const yesterday = addDays(today, -1);
+
+  await seedLedger([{ taskId: id, timerId: 1, startedAt: yesterday + 23 * 3600 + 40 * 60, endedAt: today + 20 * 60 }]);
+  const stats = await collect("7", clockNow);
+
+  eq("the part before midnight stays on its own day", dayAt(stats, yesterday)?.seconds, 20 * 60);
+  eq("the part after midnight lands on the next day", dayAt(stats, today)?.seconds, 20 * 60);
+  eq("the total counts the stretch once", stats.seconds, 40 * 60);
+  eq("a cycle across midnight counts on both days", (dayAt(stats, today)?.cycles ?? 0) + (dayAt(stats, yesterday)?.cycles ?? 0), 2);
+  eq("but only once in the range", stats.cycles, 1);
+}
+
+async function aRangeClipsOlderWork(): Promise<void> {
+  scenario(["Write the thing"]);
+  clockNow = onAWorkingDay();
+  const [id] = ids();
+  const today = startOfDay(clockNow);
+  const old = workingDaysBack(today, 14);
+
+  await seedLedger([
+    { taskId: id, timerId: 1, startedAt: old + 3600, endedAt: old + 3600 + 1500 },
+    { taskId: id, timerId: 2, startedAt: today + 3600, endedAt: today + 3600 + 1500 },
+  ]);
+
+  eq("a week ignores work from a fortnight ago", (await collect("7", clockNow)).seconds, 1500);
+
+  const all = await collect("all", clockNow);
+  eq("all time keeps both", all.seconds, 3000);
+  eq("all time starts at the oldest day worked", all.days[0].key, dayKey(old));
+  ok("and lists working days only", all.days.every((day) => isWorkingDay(day.start)));
+  eq("a week holds five working days", (await collect("7", clockNow)).days.length, 5);
+}
+
+async function aCycleStraddlingTheEdgeIsClipped(): Promise<void> {
+  scenario(["Write the thing"]);
+  clockNow = onAWorkingDay();
+  const [id] = ids();
+  const today = startOfDay(clockNow);
+  const from = addDays(today, -6);
+
+  // Started an hour before the range opens and ran an hour into it.
+  await seedLedger([{ taskId: id, timerId: 1, startedAt: from - 3600, endedAt: from + 3600 }]);
+  const stats = await collect("7", clockNow);
+  eq("only the part inside the range counts", stats.seconds, 3600);
+  eq("the day it opens on carries it", dayAt(stats, from)?.seconds, 3600);
+}
+
+async function aRunningCycleCountsSoFar(): Promise<void> {
+  scenario(["Write the thing"]);
+  clockNow = onAWorkingDay();
+  const [id] = ids();
+
+  await seedLedger([{ taskId: id, timerId: 1, startedAt: clockNow - 600 }]);
+  eq("an open segment counts up to now", (await collect("7", clockNow)).seconds, 600);
+}
+
+async function tagsAndTasksSplitTheTime(): Promise<void> {
+  scenario(["Paper #memchal #writing", "Detector #spectate", "Read the thing"]);
+  clockNow = onAWorkingDay();
+  const [paper, detector, read] = ids();
+  const today = startOfDay(clockNow);
+
+  await seedLedger([
+    { taskId: paper, timerId: 1, startedAt: today + 3600, endedAt: today + 3600 + 1800 },
+    { taskId: detector, timerId: 2, startedAt: today + 7200, endedAt: today + 7200 + 900 },
+    { taskId: read, timerId: 3, startedAt: today + 10800, endedAt: today + 10800 + 600 },
+  ]);
+  const stats = await collect("7", clockNow);
+
+  const tag = (name: string) => stats.tags.find((slice) => slice.id === name)?.seconds;
+  eq("a tag carries the whole task", tag("memchal"), 1800);
+  eq("a second tag on the same task carries it too", tag("writing"), 1800);
+  eq("tags are not split between each other", stats.tags[0].seconds + stats.tags[1].seconds, 3600);
+  eq("an untagged task has its own bucket", tag(UNTAGGED), 600);
+  eq("tags are ordered by time", stats.tags[stats.tags.length - 1].id, UNTAGGED);
+
+  eq("the busiest task comes first", stats.tasks[0].label, "Paper");
+  eq("and keeps its own time", stats.tasks[0].seconds, 1800);
+  eq("every task charged time is listed", stats.tasks.length, 3);
+}
+
+async function aDeletedTaskKeepsItsName(): Promise<void> {
+  scenario(["Still here"]);
+  clockNow = onAWorkingDay();
+  const [here] = ids();
+  const today = startOfDay(clockNow);
+
+  await completeTask(here);
+  await seedLedger([
+    { taskId: here, timerId: 1, startedAt: today + 3600, endedAt: today + 3600 + 600 },
+    { taskId: "goneforever", timerId: 2, startedAt: today + 7200, endedAt: today + 7200 + 600 },
+  ]);
+  Tasks.remove(here);
+
+  const stats = await collect("7", clockNow);
+  const titles = stats.tasks.map((slice) => slice.label);
+  ok("history names a task that has left the file", titles.includes("Still here"), titles.join(" | "));
+  ok("an id nobody remembers still shows its time", titles.includes("Deleted task"), titles.join(" | "));
+}
+
+async function averagesCountOnlyTheDaysYouWorked(): Promise<void> {
+  scenario(["Write the thing"]);
+  clockNow = onAWorkingDay();
+  const [id] = ids();
+  const today = startOfDay(clockNow);
+  const earlier = workingDaysBack(today, 2);
+
+  await seedLedger([
+    { taskId: id, timerId: 1, startedAt: today + 3600, endedAt: today + 3600 + 3600 },
+    { taskId: id, timerId: 2, startedAt: earlier + 3600, endedAt: earlier + 3600 + 1800 },
+  ]);
+  const stats = await collect("7", clockNow);
+
+  eq("a week with two working days averages over two", stats.average, 2700);
+  eq("and says how many days those were", stats.activeDays, 2);
+  eq("the best day is the busiest one", stats.best?.seconds, 3600);
+  eq("quiet days are kept as gaps", stats.days.filter((day) => day.seconds === 0).length, 3);
+}
+
+async function theWeekendIsSetAside(): Promise<void> {
+  scenario(["Write the thing #memchal"]);
+  clockNow = onAWorkingDay();
+  const [id] = ids();
+  const today = startOfDay(clockNow);
+  const friday = lastFriday(clockNow);
+  const saturday = addDays(friday, 1);
+
+  await seedLedger([
+    { taskId: id, timerId: 1, startedAt: today + 3600, endedAt: today + 3600 + 1800 },
+    { taskId: id, timerId: 2, startedAt: friday + 3600, endedAt: friday + 3600 + 3600 },
+    { taskId: id, timerId: 3, startedAt: saturday + 3600, endedAt: saturday + 3600 + 1800 },
+  ]);
+  const stats = await collect("7", clockNow);
+
+  eq("only the working day reaches the total", stats.seconds, 1800);
+  eq("a Friday leaves no row", stats.days.some((day) => day.key === dayKey(friday)), false);
+  eq("nor does a Saturday", stats.days.some((day) => day.key === dayKey(saturday)), false);
+  eq("the weekend is reported on its own", stats.weekend.seconds, 5400);
+  eq("with the days it covered", stats.weekend.days, 2);
+  eq("a weekend cycle is not counted", stats.cycles, 1);
+  eq("nor charged to its tag", stats.tags[0].seconds, 1800);
+  eq("nor to its task", stats.tasks[0].seconds, 1800);
+
+  const text = report(stats, "7");
+  ok("the page says what it left out", text.includes("Friday and Saturday are left out"), text);
+  ok("and how much that was", text.includes("1h 30m across 2 of them"), text);
+}
+
+/** A cycle that ran from Thursday evening into Friday morning. */
+async function aCycleIntoTheWeekendIsTrimmed(): Promise<void> {
+  scenario(["Write the thing"]);
+  clockNow = onAWorkingDay();
+  const [id] = ids();
+  const friday = lastFriday(clockNow);
+  const thursday = addDays(friday, -1);
+
+  await seedLedger([
+    { taskId: id, timerId: 1, startedAt: thursday + 23 * 3600 + 40 * 60, endedAt: friday + 20 * 60 },
+  ]);
+  const stats = await collect("7", clockNow);
+
+  eq("Thursday keeps its own twenty minutes", stats.seconds, 20 * 60);
+  eq("and the Friday part is set aside", stats.weekend.seconds, 20 * 60);
+}
+
+function chartsStayInTheirLines(): void {
+  const drawn = columnChart([{ seconds: 3600, label: "M" }, { seconds: 0, label: "T" }, { seconds: 60, label: "W" }]);
+  const lines = drawn.split("\n");
+
+  eq("six rows, an axis, and the labels", lines.length, 8);
+  ok("the top of the axis is a round hour", lines[0].trim().startsWith("1h"), lines[0]);
+  ok("no line carries trailing space", lines.every((line) => line === line.trimEnd()), drawn);
+  ok("the axis spans every column", lines[6].includes("─".repeat(9)), lines[6]);
+  ok("the labels sit under the columns", lines[7].includes("M") && lines[7].includes("W"), lines[7]);
+
+  const bottom = lines[5];
+  ok("a full hour fills its column to the floor", bottom.includes("█"), bottom);
+  // A minute out of an hour is a fraction of one row, and still has to show.
+  ok("a single short cycle is still visible", /[▁▂▃]/.test(bottom), bottom);
+  eq("a day off leaves its column blank", bottom.replace(/[^▁-█]/g, "").length, 2);
+
+  eq("a bar fills in proportion", bar(1800, 3600, 10), "█████░░░░░");
+  eq("an empty bar is all background", bar(0, 3600, 4), "░░░░");
+  eq("any time at all shows one cell", bar(1, 3600, 10), "█░░░░░░░░░");
+  eq("a bar never overflows its width", bar(7200, 3600, 4), "████");
+}
+
+async function theReportSaysWhatItCounted(): Promise<void> {
+  scenario(["Paper #memchal"]);
+  const [id] = ids();
+  const today = startOfDay(clockNow);
+
+  await seedLedger([{ taskId: id, timerId: 1, startedAt: today + 3600, endedAt: today + 3600 + 1500 }]);
+  const text = report(await collect("14", clockNow), "14");
+
+  ok("the chart comes first", text.indexOf("```text") < text.indexOf("## By day"), text.slice(0, 40));
+  for (const heading of ["## By day", "## By tag", "## By task"]) {
+    ok(`the report has a ${heading} section`, text.includes(heading));
+  }
+  ok("the range is named", text.includes("Last 14 days"), text.split("\n")[1]);
+  ok("the average sits beside it", text.includes("/ day"));
+  ok("today is the first row under the chart", text.includes("Today"));
+  ok("the tag is listed", text.includes("memchal"));
+  ok("the task is listed", text.includes("Paper"));
+  ok("the double-counting caveat is spelled out", text.includes("add up past 100%"));
+  ok("no row carries trailing space", text.split("\n").every((line) => line === line.trimEnd()));
+
+  await seedLedger([]);
+  const empty = report(await collect("14", clockNow), "14");
+  ok("an empty range explains itself", empty.includes("Nothing timed in the last 14 days"), empty.split("\n")[0]);
+  ok("and says how to widen it", empty.includes("⌘5"));
+}
+
 // ------------------------------------------------------------------- main
 
 async function main(): Promise<void> {
@@ -1095,6 +1365,18 @@ async function main(): Promise<void> {
   await completingATaskCelebrates();
   await confettiCanBeTurnedOff();
   await endingAnIntervalDoesNotCelebrateByItself();
+
+  chartsStayInTheirLines();
+  await workSplitsAtMidnight();
+  await aRangeClipsOlderWork();
+  await aCycleStraddlingTheEdgeIsClipped();
+  await aRunningCycleCountsSoFar();
+  await tagsAndTasksSplitTheTime();
+  await aDeletedTaskKeepsItsName();
+  await averagesCountOnlyTheDaysYouWorked();
+  await theWeekendIsSetAside();
+  await aCycleIntoTheWeekendIsTrimmed();
+  await theReportSaysWhatItCounted();
 
   if (failures.length === 0) {
     console.log(`\n  ${checks} checks passed\n`);

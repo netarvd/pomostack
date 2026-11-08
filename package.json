@@ -89,6 +89,13 @@
       "subtitle": "Pomostack",
       "description": "Review completed tasks and the time they took.",
       "mode": "view"
+    },
+    {
+      "name": "stats",
+      "title": "Work Stats",
+      "subtitle": "Pomostack",
+      "description": "Chart the time focused over past days, by day, tag, and task.",
+      "mode": "view"
     }
   ],
   "preferences": [
